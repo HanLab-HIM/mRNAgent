@@ -1,0 +1,31 @@
+[project]
+name = "mrna-rlgen"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.12"
+dependencies = [
+    "torch==2.7.0",
+    "transformers==4.55.0",
+    "datasets",
+    "wandb",
+    "stable-baselines3>=2.7.1",
+    "biopython>=1.86",
+    "gymnasium>=1.2.3",
+    "trl>=0.22.2",
+    "viennarna>=2.7.2",
+    "tensorboard>=2.20.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["mRNA_LM*", "utils*"]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu128" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
