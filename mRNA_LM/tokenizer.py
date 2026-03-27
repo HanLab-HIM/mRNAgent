@@ -98,7 +98,7 @@ hf_tokenizer = PreTrainedTokenizerFast(
 # ---------------------------
 # 4. 保存 tokenizer
 # ---------------------------
-save_path = "tokenizer_configs2"
+save_path = "tokenizer_configs"
 os.makedirs(save_path, exist_ok=True)
 hf_tokenizer.save_pretrained(save_path)
 
