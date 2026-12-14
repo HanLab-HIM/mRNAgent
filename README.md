@@ -47,7 +47,7 @@ ckpt/
 
 The checkpoint directories are excluded from Git. The UTR reward model used in the original experiments came from `ribo_reward_unclustered_random_e50_seed42/checkpoint-65124`.
 
-The pretrained base model is published as [mRNAgent^PT](https://huggingface.co/Min275/mRNAgent). To place it at the pipeline's default path:
+The pretrained base model is published as [mRNAgent<sup>PT</sup>](https://huggingface.co/Min275/mRNAgent). To place it at the pipeline's default path:
 
 ```bash
 python - <<'PY'
