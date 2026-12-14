@@ -47,6 +47,17 @@ ckpt/
 
 The checkpoint directories are excluded from Git. The UTR reward model used in the original experiments came from `ribo_reward_unclustered_random_e50_seed42/checkpoint-65124`.
 
+The pretrained base model is published as [mRNAgent^PT](https://huggingface.co/Min275/mRNAgent). To place it at the pipeline's default path:
+
+```bash
+python - <<'PY'
+from huggingface_hub import snapshot_download
+snapshot_download('Min275/mRNAgent', local_dir='ckpt/mRNA_LM')
+PY
+```
+
+The Hugging Face model card also shows direct `AutoTokenizer` and `AutoModelForCausalLM` usage. That repository contains the pretraining checkpoint only; it does not contain the UTR reward model or either RL-trained policy.
+
 ### 3. Run a four-stage smoke test
 
 This short protein exercises CDS training, CDS generation, UTR training, and full-length sequence assembly at minimal scale:
