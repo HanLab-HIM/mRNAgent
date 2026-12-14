@@ -1,18 +1,55 @@
-# mRNA-RLGen
+# mRNAgent
 
-项目包含预训练 mRNA 语言模型、CDS 和 UTR 强化学习训练与生成代码。主流程输入蛋白序列，依次执行 CDS PPO、CDS 生成、UTR PPO 和 UTR 配对生成。
+**Protein-guided full-length mRNA design with reinforcement learning**
 
-## 四阶段小规模验证
+mRNAgent takes a target protein sequence through CDS optimization and 5′/3′ UTR design. This repository contains the pretrained mRNA language model implementation, CDS and UTR reinforcement learning code, and a runner that connects them into one four-stage workflow.
 
-在项目根目录创建 Python 3.12 环境并安装四阶段依赖。部署使用 CUDA 12.4 版 PyTorch 2.5.1。若服务器基础 Python 已有该版本的 GPU PyTorch，可用 `python -m venv --system-site-packages .venv` 复用。
+[Quick start](#quick-start) · [Workflow](#workflow) · [Training](#training-and-configuration) · [Outputs](#outputs) · [Repository guide](#repository-guide)
+
+> **Checkpoints are distributed separately.** This repository contains source code and configuration, but no pretrained weights, reward-model weights, training data, or experiment outputs. Compatible local checkpoints are required to run the design workflow.
+
+## Workflow
+
+| Stage | What it does | Main implementation |
+| --- | --- | --- |
+| 1. CDS PPO | Optimizes synonymous codons for the target protein using CAI, MFE, naturalness, and exploration rewards | [`mRNA_RL/CDS_RL/`](mRNA_RL/CDS_RL/) |
+| 2. CDS generation | Samples CDS candidates from the trained policy and prepares UTR prompts | [`cds_gen.py`](mRNA_RL/CDS_RL/scripts/cds_gen.py) |
+| 3. UTR PPO | Trains a policy to design 5′ and 3′ UTRs for those CDS candidates | [`mRNA_utr_ppo_trl.py`](mRNA_RL/UTR_RL/UTR_PPO/mRNA_utr_ppo_trl.py) |
+| 4. UTR generation | Generates UTR pairs, scores them, and assembles `5′ UTR + CDS + 3′ UTR` | [`mRNA_utr_gen.py`](mRNA_RL/UTR_RL/UTR_PPO/mRNA_utr_gen.py) |
+
+The [pipeline runner](mRNA_RL/run_pipeline.py) passes checkpoints and generated CDS prompts between stages. Its defaults are in [`mRNA_RL/conf/pipeline.yaml`](mRNA_RL/conf/pipeline.yaml). The output labeled `full_mRNA` contains these three sequence regions and uses **A/C/G/T** letters; cap, poly(A) tail, nucleotide modifications, and delivery formulation are outside this output.
+
+## Quick start
+
+### 1. Install the pipeline environment
+
+Use Python 3.12 on a Linux machine with an NVIDIA GPU. The four-stage environment was validated with PyTorch 2.5.1+cu124, Transformers 4.56.1, and TRL 0.26.0. Install the pipeline requirements from the repository root:
 
 ```bash
+git clone https://github.com/zhimingzhang275/mRNAgent.git
+cd mRNAgent
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-pipeline.txt
 ```
 
-自动识别当前源码根目录，默认输出目录带有时间戳。设置 MRNA_RLGEN_ROOT 或 project_root 可覆盖根目录。激活环境后执行以下命令。
+If your Python environment already provides a compatible GPU build of PyTorch, you can create the virtual environment with `--system-site-packages` and reuse it.
+
+### 2. Provide checkpoints
+
+Place compatible checkpoints at the default paths below, or override `shared.lm_ckpt` and `shared.reward_ckpt` in the command. The base-model directory must include its model configuration, weights, and tokenizer files.
+
+```text
+ckpt/
+├── mRNA_LM/           # pretrained mRNA language model and tokenizer
+└── UTR_Reward_model/  # UTR reward model and tokenizer
+```
+
+The checkpoint directories are excluded from Git. The UTR reward model used in the original experiments came from `ribo_reward_unclustered_random_e50_seed42/checkpoint-65124`.
+
+### 3. Run a four-stage smoke test
+
+This short protein exercises CDS training, CDS generation, UTR training, and full-length sequence assembly at minimal scale:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 WANDB_MODE=disabled OMP_NUM_THREADS=2 \
@@ -21,56 +58,64 @@ CUDA_VISIBLE_DEVICES=0 WANDB_MODE=disabled OMP_NUM_THREADS=2 \
   'shared.protein_sequence=MSKGEELFTGVVPILVELDG*'
 ```
 
-主流程需要基础模型位于 `ckpt/mRNA_LM/`，奖励模型位于 `ckpt/UTR_Reward_model/`。两处均包含实际模型文件和 tokenizer。奖励模型来自原项目的 `ribo_reward_unclustered_random_e50_seed42/checkpoint-65124`。四阶段依赖见 `requirements-pipeline.txt`。`requirements-inference.txt` 和下方 CPU Docker 镜像仅覆盖特征提取。
+The terminal `*` denotes the stop codon. Smoke-test settings reduce CDS PPO to 200 steps and UTR PPO to 8 episodes; they verify execution, not design quality or convergence. The runner resolves the repository root and creates a timestamped output directory under `exp/pipeline/`.
 
-原服务器的验证位于 `exp/smoke_gfp/attempt1/`。CDS PPO 完成 200 步，UTR PPO 完成 8 个 episode、4 次更新，生成 4 组结果。该规模用于验证程序连接和实际参数更新，优化效果需更充分的实验评估。
+For checkpoints stored elsewhere, append overrides such as `shared.lm_ckpt=/path/to/mRNA_LM` and `shared.reward_ckpt=/path/to/UTR_Reward_model`.
 
-- `CDS_RL/outputs/cds_generated.csv` 保存 CDS。
-- `CDS_RL/outputs/utr_prompts.jsonl` 将同批 CDS 传入 UTR 训练与生成。
-- `UTR_RL/outputs/utr_gen_results.csv` 保存配对的 UTR5、CDS、UTR3 和 full_mRNA。序列采用 A/C/G/T 字母表。
-- `pipeline.log` 保存四阶段执行日志。
-- `verification.json` 保存命令、版本、权重变化和结果一致性校验。
+## Training and configuration
 
-远程部署验证位于 `exp/remote_smoke/20261210_111812/`，四阶段均成功，18 项回归测试通过。运行环境为 Python 3.12、PyTorch 2.5.1+cu124、Transformers 4.56.1、TRL 0.26.0。验证结果记录两段策略的实际权重变化，并核对全部 4 组 CDS 的翻译、UTR 长度与完整序列拼接。
+Remove `pipeline.smoke_test=true` to use the full configuration. The committed defaults request **2,000,000 CDS PPO timesteps** and **20,000 UTR PPO episodes**; adjust them for your experiment. For example, append `cds_rl.ppo.total_timesteps=500000` to the pipeline command.
 
-已部署服务器的运行脚本位于 `exp/deploy/run_smoke.sh`。在项目根目录执行 `bash exp/deploy/run_smoke.sh` 可创建新的时间戳目录，重新运行测试、四阶段流程和结果校验。最新运行目录记录在 `exp/deploy/latest_run.txt`。运行日志保存在各运行目录的 `pipeline.log`，退出码保存在 `exit_code`。完整安装版本记录位于 `exp/deploy/environment.freeze.txt`。
+The runner starts each stage as a separate process, connects the latest CDS checkpoint to CDS generation, passes generated CDS prompts into UTR training, and loads the resulting UTR policy for final generation. You can enable or disable stages with `pipeline.stages.*` overrides. See the [CDS guide](mRNA_RL/CDS_RL/README.md), [UTR guide](mRNA_RL/UTR_RL/README.md), and [configuration guide](mRNA_RL/conf/README.md) for individual training commands and parameters.
 
-UTR 训练输出目录必须为空，避免覆盖已有训练结果。保留的独立研究配置中有历史路径，通过四阶段入口运行时由当前根目录与共享参数覆盖。
+Set `MRNA_RLGEN_ROOT=/path/to/checkout` when using individual stage scripts from a nonstandard location. Some standalone research configurations retain paths from the original experiment environment; the four-stage runner supplies its own resolved project root and shared paths.
 
-## 蛋白特征提取辅助入口
+## Outputs
 
-从仓库根目录运行，使用 Python 3.12。将已有基础模型的 `config.json`、`model.safetensors`、`tokenizer.json`、`tokenizer_config.json` 和 `special_tokens_map.json` 放在同一目录。默认读取 `ckpt/mRNA_LM/`，也可以通过 `--checkpoint` 指定路径。权重独立于源码分发。
+A typical run writes to `exp/pipeline/<timestamp>/`:
+
+```text
+CDS_RL/
+├── model_checkpoints_multihead/  # CDS PPO checkpoints
+└── outputs/
+    ├── cds_generated.csv         # generated CDS candidates
+    └── utr_prompts.jsonl         # prompts passed to UTR stages
+UTR_RL/
+├── ppo_ckpt_output/              # trained UTR policy
+└── outputs/
+    └── utr_gen_results.csv       # UTR5, CDS, UTR3, full_mRNA, scores, structure
+```
+
+Experiment outputs and checkpoints remain local because `exp/` and `ckpt/` are ignored by Git. Before using a candidate in an experiment, confirm its CDS translation, stop codon, UTR boundaries, and complete synthesis construct.
+
+## Optional: protein embeddings on CPU
+
+[`mRNA_LM/infer.py`](mRNA_LM/infer.py) is a separate, lightweight entry point for extracting a mean-pooled protein representation from a compatible base checkpoint. It does **not** perform the four-stage mRNA design workflow.
 
 ```bash
 python3.12 -m venv .venv-infer
 source .venv-infer/bin/activate
 python -m pip install -r requirements-inference.txt
-python -m mRNA_LM.infer --protein MSKGEELFTG > embedding.json
+python -m mRNA_LM.infer --checkpoint ckpt/mRNA_LM \
+  --protein MSKGEELFTG > embedding.json
 ```
 
-标准输出是一个 JSON 对象。`length` 为残基数，`embedding` 为浮点向量，维度取决于模型的 `embed_dim`。上例用仓库本机权重得到长度 10、维度 1024。输入支持标准氨基酸和 X，末尾的停止标记可省略。默认使用 CPU，CUDA 环境可传 `--device cuda`。
-
-## 特征提取 Docker 镜像
-
-镜像包含 CPU 版推理依赖和模型实现。权重在运行时以只读目录挂载。以下命令从仓库根目录执行。
+The resulting JSON contains the protein length and embedding vector. A CPU Docker image is available for this entry point only:
 
 ```bash
-docker build -t mrna-rlgen .
-docker run --rm -v "$PWD/ckpt/mRNA_LM:/model:ro" mrna-rlgen \
+docker build -t mrnagent-embedding .
+docker run --rm -v "$PWD/ckpt/mRNA_LM:/model:ro" mrnagent-embedding \
   --checkpoint /model --protein MSKGEELFTG > embedding.json
 ```
 
-## 源码导航
+## Repository guide
 
-| 位置 | 内容 |
+| Path | Contents |
 | --- | --- |
-| `mRNA_LM/infer.py` | 蛋白特征推理命令 |
-| `mRNA_LM/modeling_transformer/` | 模型配置与 Transformer 实现 |
-| `mRNA_LM/PT_train.py`、`mRNA_LM/conf/train/` | 语言模型预训练及配置 |
-| `mRNA_LM/generate_cds.py`、`mRNA_LM/generate_utr.py` | 原有语言模型生成脚本 |
-| `mRNA_RL/CDS_RL/` | CDS 强化学习源码 |
-| `mRNA_RL/UTR_RL/` | UTR 奖励模型与 PPO 训练源码 |
-| `mRNA_RL/conf/` | 原研究流程的配置 |
-| `tests/` | 研究代码的回归测试 |
+| [`mRNA_LM/`](mRNA_LM/) | Base language model, pretraining, and generation code |
+| [`mRNA_RL/CDS_RL/`](mRNA_RL/CDS_RL/) | CDS PPO, reward calculation, and generation |
+| [`mRNA_RL/UTR_RL/`](mRNA_RL/UTR_RL/) | UTR reward model, PPO, and generation |
+| [`mRNA_RL/conf/`](mRNA_RL/conf/) | Hydra configurations for individual stages and the pipeline |
+| [`tests/`](tests/) | Regression tests for training configuration and sequence constraints |
 
-训练使用原项目的 `pyproject.toml` 与 `uv.lock`。训练数据、权重、实验产物和稿件保存在本地。部分研究配置包含原实验机路径，迁移训练环境时需调整。Docker 的构建上下文由 `.dockerignore` 限定。
+Run the code-level checks with `python -m pytest -q tests`. The source tree keeps the historical `mRNA_LM` package and model class names for checkpoint compatibility; **mRNAgent** names the complete design workflow.
