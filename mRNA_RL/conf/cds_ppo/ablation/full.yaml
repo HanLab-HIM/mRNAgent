@@ -1,0 +1,45 @@
+# @package _global_
+# =============================================================================
+# Ablation: full — 完整系统（RND ✅  PopArt ✅）
+# =============================================================================
+# 对照组：所有模块全部开启，与其他三组做公平对比。
+#
+# 运行：
+#   python mRNA_CDS_RL_SB3.py                    # defaults 默认即 full
+#   python mRNA_CDS_RL_SB3.py ablation=full      # 显式指定
+# =============================================================================
+
+# ── 模块开关 ──────────────────────────────────────────────────────────────────
+use_rnd:    true    # ✅ RND 内在奖励开启
+use_popart: true    # ✅ PopArt 自适应归一化开启
+
+# ── 奖励函数 ──────────────────────────────────────────────────────────────────
+reward:
+  cai_weight:          1
+  mfe_weight:          2
+  naturalness_weight:  1
+  curiosity_weight:    0.05   # RND 内在奖励权重（开启时生效）
+  normalizer_beta:     0.99    # PopArt EMA 衰减系数
+  normalizer_warmup:   10     # PopArt 预热批次数
+  min_codons:          10     # 最小密码子门控（短序列奖励屏蔽）
+
+# ── RND 网络 ──────────────────────────────────────────────────────────────────
+rnd:
+  hidden_dim: 2048
+  lr:         1.0e-4
+
+# ── PPO 超参 ──────────────────────────────────────────────────────────────────
+ppo:
+  learning_rate:    3.0e-6
+  n_steps:          50
+  batch_size:       2
+  n_epochs:         4
+  gamma:            0.99
+  gae_lambda:       0.95
+  clip_range:       0.2
+  ent_coef:         0.02
+  target_kl:        0.2
+  total_timesteps:  2_000_000
+  anneal_lr:        false
+  device:           cuda
+  verbose:          2

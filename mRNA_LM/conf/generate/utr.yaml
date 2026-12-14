@@ -1,0 +1,9 @@
+# UTR generation config
+checkpoint: /root/autodl-tmp/mRNA_RLGen/ckpt/mRNA_LM
+input: /root/autodl-tmp/mRNA_RLGen/exp/mRNALM/sampled_eval_data/parsed_utr3.csv
+output: generated_utr3.csv
+utr_type: 3prime          # "3prime" | "5prime"
+temperatures: [0.8, 1.0, 1.2]
+max_new_tokens: 1024
+num_gpus: 7
+batch_size: 32

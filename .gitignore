@@ -1,0 +1,53 @@
+# Python caches and build products
+__pycache__/
+*.py[cod]
+build/
+dist/
+wheels/
+*.egg-info/
+
+# Environments and local tools
+.venv/
+env/
+venv/
+.claude/
+.vscode/
+.idea/
+
+# Notebooks and editor files
+.ipynb_checkpoints/
+*.swp
+*.swo
+*~
+
+# Runtime outputs and experiment tracking
+exp/
+wandb/
+outputs/
+**/wandb/
+**/outputs/
+*.log
+
+# Models and local data
+ckpt/
+data/
+*.ckpt
+*.pth
+*.pt
+
+# Temporary/system files
+*.tmp
+.DS_Store
+
+# Local research workspace and unpublished artifacts
+/.conda/
+/paper/
+/patent/
+/trash/
+/tools/LinearFold/
+.pytest_cache/
+.env
+.env.*
+*.safetensors
+
+/.venv-infer/

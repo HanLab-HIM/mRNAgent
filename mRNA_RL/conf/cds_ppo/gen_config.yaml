@@ -1,0 +1,32 @@
+# @package _global_
+# Override MRNA_RLGEN_ROOT when the repository is installed elsewhere.
+project_root: ${oc.env:MRNA_RLGEN_ROOT,/root/autodl-tmp/mRNA_RLGen}
+# Configuration for cds_gen.py (MultiHead PPO checkpoint version)
+# Run from mRNA_RL/CDS_RL/:
+#   python cds_gen.py
+#   python cds_gen.py gen.total_generate=500
+#   python cds_gen.py model.rl_checkpoint_path=/path/to/multihead_ppo_step500000.pt
+
+model:
+  # Base LM checkpoint (tokenizer + weights) — same path used during training
+  checkpoint_path: ${project_root}/ckpt/mRNA_LM
+  # RL-finetuned MultiHead PPO checkpoint (.pt) produced by mRNA_CDS_RL_MultiHead_fast.py
+  rl_checkpoint_path: ${project_root}/ckpt/RLed_mRNA_LM/CDS_RL/GFP_model_checkpoints_multihead/multihead_ppo_step271872.pt
+  device: cuda
+  dtype: float32   # float32 / bfloat16 / float16
+
+protein:
+  sequence: "MSKGEELFTGVVPILVELDGDVNGHKFSVSGEGEGDATYGKLTLKFICTTGKLPVPWPTLVTTFSYGVQCFSRYPDHMKQHDFFKSAMPEGYVQERTIFFKDDGNYKTRAEVKFEGDTLVNRIELKGIDFKEDGNILGHKLEYNYNSHNVYIMADKQKNGIKVNFKIRHNIEDGSVQLADHYQQNTPIGDGPVLLPDNHYLSTQSALSKDPNEKRDHMVLLEFVTAAGITHGMDELYK*"
+  species: S_HUMAN
+
+gen:
+  total_generate: 100
+  batch_size: 8
+  do_sample: true
+  temperature: 1.5
+  top_k: 20
+  top_p: 1
+
+paths:
+  output_csv: ${project_root}/exp/CDS_RL/generation/cds_generated.csv
+  utr_prompt_jsonl: ${project_root}/exp/CDS_RL/generation/utr_prompts.jsonl

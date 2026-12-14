@@ -1,0 +1,168 @@
+# @package _global_
+# Override MRNA_RLGEN_ROOT when the repository is installed elsewhere.
+project_root: ${oc.env:MRNA_RLGEN_ROOT,/root/autodl-tmp/mRNA_RLGen}
+
+defaults:
+  - _self_                 # train_config.yaml 自身先加载（作为 base）
+  - ablation: null         # 再 merge 消融子配置（命令行可覆盖：ablation=rnd_only）
+  - override hydra/job_logging: disabled    # 关闭 Hydra 自动写 job *.log 文件
+  - override hydra/hydra_logging: disabled  # 关闭 Hydra 自身的 internal log
+
+hydra:
+  output_subdir: null  # 不生成 .hydra/ 配置快照目录（config.yaml / overrides.yaml 等）
+
+model:
+  checkpoint_path: ${project_root}/ckpt/mRNA_LM
+  freeze_backbone: false   # true → requires_grad=False for all LM params
+  # Memory-saving options (all independent, can mix freely):
+  #   dtype         : "float32" | "bfloat16" | "float16"
+  #                   bfloat16 halves weight memory (0.28→0.14 GB) and is
+  #                   numerically safer than fp16 (no inf overflow).
+  #   mixed_precision: true → wrap ppo_update forward pass in torch.autocast
+  #                   (dtype follows model.dtype; bf16 on A100/H100, fp16 elsewhere).
+  #                   Halves activation memory during the update step.
+  #   gradient_checkpointing: true → recompute activations during backward
+  #                   instead of storing them. Saves ~60-80% activation memory
+  #                   at the cost of ~25% slower backward pass.
+  #   torch_compile: compile the LM backbone; compile_mode selects the backend profile.
+  torch_compile: true
+  compile_mode: reduce-overhead # default | reduce-overhead | max-autotune
+  dtype: "bfloat16"              # load model in this precision
+  mixed_precision: true        # autocast during ppo_update
+  gradient_checkpointing: true # recompute activations in backward
+
+protein:
+  sequence: "MSKGEELFTGVVPILVELDGDVNGHKFSVSGEGEGDATYGKLTLKFICTTGKLPVPWPTLVTTFSYGVQCFSRYPDHMKQHDFFKSAMPEGYVQERTIFFKDDGNYKTRAEVKFEGDTLVNRIELKGIDFKEDGNILGHKLEYNYNSHNVYIMADKQKNGIKVNFKIRHNIEDGSVQLADHYQQNTPIGDGPVLLPDNHYLSTQSALSKDPNEKRDHMVLLEFVTAAGITHGMDELYK*"
+  species: S_HUMAN
+
+# Fast execution profiles
+fast_train_profile: full         # full | value_only
+fast_test_protein_len: 0         # >0 uses a synthetic protein for smoke/speed tests
+fast_long_protein_mode: false    # enable sparse expensive metrics for long proteins
+fast_long_min_aa: 1000           # minimum AA length for long mode
+fast_long_profile: balanced      # balanced | aggressive
+fast_long_mfe_interval: null     # null uses profile default (50)
+fast_long_nat_interval: null     # null uses profile default (50)
+fast_long_mfe_window_nt: null    # null: balanced=600, aggressive=300
+
+# Feature toggles (for ablation experiments)
+use_rnd: true              # false = disable RND curiosity entirely
+use_popart: false           # false = disable PopArt normalization (raw weighted sum)
+
+env:
+  train_n_envs: 6
+  eval_n_envs: 6    # parallel eval workers; ↑ faster eval, ↑ CPU/RAM usage
+
+reward:
+  # PopArt importance weights — control relative priority of each objective.
+  # Should sum to ~1.0.  PopArt normalizes each raw component to
+  # zero-mean unit-variance before weighting.
+  cai_weight: 1
+  mfe_weight: 1
+  naturalness_weight: 1
+  curiosity_weight: 0.05
+  # PopArt normalizer settings
+  normalizer_beta: 0.9     # EMA decay (higher = slower adaptation)
+  normalizer_warmup: 10       # batches of gentle scaling before PopArt kicks in
+  # Minimum codon gate: extrinsic rewards (CAI/MFE/naturalness) are zeroed out
+  # until the generated CDS has at least this many codons.
+  # Prevents degenerate early-step values (CAI=1 from ATG alone, MFE≈0 from
+  # sequences too short to form secondary structure, inflated naturalness).
+  min_codons: 10
+  mfe_interval: null            # null: exact every-step, or long-profile value when enabled
+  nat_interval: null            # null: exact every-step, or long-profile value when enabled
+  mfe_window_nt: null           # null: full sequence, or long-profile window when enabled
+  mfe_backend: vienna           # vienna | linearfold_v
+  linearfold_binary: null       # null uses tools/LinearFold/bin/linearfold_v
+  linearfold_beam_size: 100
+  compile_score_model: false    # compile the copied naturalness scorer separately
+
+rnd:
+  hidden_dim: 2048
+  lr: 1.0e-4
+
+ppo:
+  # Fast diagnostics/value-loss options (formerly the duplicated fast_v2 entry point).
+  weight_value_loss: false
+  log_advantage_correlations: false
+  learning_rate: 3.0e-5
+  n_steps: 32
+  n_epochs: 4
+  num_minibatches: 4
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.05
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  target_kl: 0.2
+  total_timesteps: 500_000
+  anneal_lr: false
+  clip_vloss: true
+  norm_adv: true
+  device: cuda
+
+callbacks:
+  checkpoint:
+    save_freq: 1000  
+    max_to_keep: 10
+  eval:
+    eval_freq: 1000
+    n_eval_episodes: 8
+  wandb:
+    project: mRNA_RL
+    run_name: ppo_run_custom
+
+paths:
+  save_base_dir: ${project_root}/exp/CDS_RL/training
+  episode_table: ${project_root}/exp/CDS_RL/training/train_ep_table.csv
+  eval_episode_table: ${project_root}/exp/CDS_RL/training/eval_ep_table.csv
+
+seed: 42
+log_freq: 10
+profile_timing: false
+profile_cuda_sync: true
+
+training:
+  force_restart: false   # true → 忽略已有 checkpoint，从 step=0 重新开始
+                         # false → 自动续训（save_dir 无 ckpt 时则从头开始）
+  early_stop_patience: 0 # 早停机制：eval episode return 多少 step 不提升就停止训练
+                         # 0 = 禁用早停（默认）
+                         # 例如：1000 = 如果 1000 步内 eval return 没有提升则停止
+
+# =============================================================================
+# Fine-tuning 专属参数（仅 finetune_cds_fast.py 使用，mRNA_CDS_RL_MultiHead_fast.py 忽略）
+# =============================================================================
+# 运行示例:
+#   python scripts/finetune_cds_fast.py \
+#       finetune.checkpoint_path=<path/to/ckpt.pt> \
+#       ppo.learning_rate=5e-6 \
+#       reward.cai_weight=3 reward.mfe_weight=1 reward.naturalness_weight=1
+# =============================================================================
+finetune:
+  # ── 必填 ──────────────────────────────────────────────────────────────────
+  checkpoint_path: null           # 微调入口必填；训练入口忽略
+
+  # ── 训练规模 ──────────────────────────────────────────────────────────────
+  total_timesteps: 500_000       # 微调步数（比完整训练短；可命令行覆盖）
+  # learning_rate 直接使用各实验的 ppo.learning_rate，无需单独配置
+
+  # ── 状态重置策略 ──────────────────────────────────────────────────────────
+  reset_popart:    true          # true  = 重置 PopArt 统计量
+                                 #         reward 权重比例变化时必须重置，
+                                 #         否则旧统计量与新权重不匹配
+                                 # false = 继承旧统计量（权重未变时可省 warmup）
+  reset_optimizer: true          # true  = 丢弃旧 Adam 动量状态，新 lr 重建
+                                 # false = 继承动量（小幅调权重时可加速收敛）
+  preference_transition_steps: 0 # 0 = immediately use new reward weights
+                                 # >0 = linearly transition from checkpoint weights
+
+  # ── 参数冻结 ──────────────────────────────────────────────────────────────
+  freeze_backbone: false         # true  = 冻结 LM backbone，只更新 value_heads
+                                 #         省显存 ~60%，适合只调 Critic 偏好的场景
+                                 # false = 全参数微调（默认）
+
+  # ── 输出隔离 ──────────────────────────────────────────────────────────────
+  save_suffix: finetune          # checkpoint 子目录后缀，与原训练路径隔离
+
+  # 最终路径: paths.save_base_dir/<save_suffix>/

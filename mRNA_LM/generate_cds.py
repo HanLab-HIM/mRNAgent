@@ -1,8 +1,11 @@
-import argparse
+# generate.py
+
 from collections import defaultdict
 
+import hydra
 import torch
 from Bio.Data import CodonTable
+from omegaconf import DictConfig
 from tqdm import tqdm
 from transformers import LogitsProcessor, LogitsProcessorList, PreTrainedTokenizerFast
 
@@ -34,7 +37,6 @@ class CDSConstraintProcessor(LogitsProcessor):
         self.aa_seq = aa_seq
         self.aa_to_codons = build_aa_to_codons(tokenizer)
         self.eos_token_id = tokenizer.eos_token_id
-        # number of prefix tokens before the CDS region begins
         self._prefix_offset = len(aa_seq) + 7
 
     def __call__(self, input_ids: torch.Tensor, scores: torch.Tensor) -> torch.Tensor:
@@ -73,8 +75,9 @@ def generate(
 ) -> None:
     dev = torch.device(device)
     tokenizer = PreTrainedTokenizerFast.from_pretrained(checkpoint)
-    model = mRNA_LMForCausalLM.from_pretrained(checkpoint).to(dev)
+    model = mRNA_LMForCausalLM.from_pretrained(checkpoint, dtype=torch.bfloat16).to(dev)
     model.eval()
+    model = torch.compile(model, mode="reduce-overhead")
 
     prompt_ids = build_prompt(protein, tokenizer, dev)
     logits_processors = LogitsProcessorList([CDSConstraintProcessor(protein, tokenizer)])
@@ -102,30 +105,20 @@ def generate(
                 fout.write(cds + "\n")
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="mRNA CDS batch generation")
-    parser.add_argument("--checkpoint", required=True, help="Path to model checkpoint")
-    parser.add_argument("--protein", required=True, help="Amino-acid sequence (including stop '*')")
-    parser.add_argument("--out", default="generated_seqs.csv", help="Output file path")
-    parser.add_argument("--total", type=int, default=100)
-    parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--max-length", type=int, default=1000)
-    parser.add_argument("--temperature", type=float, default=1.0)
-    parser.add_argument("--top-k", type=int, default=3)
-    parser.add_argument("--device", default="cuda")
-    return parser.parse_args()
+@hydra.main(config_path="conf/generate", config_name="cds", version_base=None)
+def main(cfg: DictConfig) -> None:
+    generate(
+        checkpoint=cfg.checkpoint,
+        protein=cfg.protein,
+        out_path=cfg.out,
+        total=cfg.total,
+        batch_size=cfg.batch_size,
+        max_length=cfg.max_length,
+        temperature=cfg.temperature,
+        top_k=cfg.top_k,
+        device=cfg.device,
+    )
 
 
 if __name__ == "__main__":
-    args = parse_args()
-    generate(
-        checkpoint=args.checkpoint,
-        protein=args.protein,
-        out_path=args.out,
-        total=args.total,
-        batch_size=args.batch_size,
-        max_length=args.max_length,
-        temperature=args.temperature,
-        top_k=args.top_k,
-        device=args.device,
-    )
+    main()

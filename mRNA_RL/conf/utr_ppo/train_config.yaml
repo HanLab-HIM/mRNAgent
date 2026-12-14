@@ -1,0 +1,86 @@
+# @package _global_
+# Override MRNA_RLGEN_ROOT when the repository is installed elsewhere.
+project_root: ${oc.env:MRNA_RLGEN_ROOT,/root/autodl-tmp/mRNA_RLGen}
+# Configuration for mRNA_UTR_PPO_TRL.py
+# Run: python mRNA_UTR_PPO_TRL.py
+#  or: python mRNA_UTR_PPO_TRL.py ppo.learning_rate=1e-5
+
+model:
+  # Path to the pretrained mRNA LM (used as policy & reference model)
+  model_name_or_path: ${project_root}/ckpt/mRNA_LM
+  # Optional warm-start policy checkpoint. The reference policy still uses
+  # model_name_or_path so PPO KL remains anchored to the original LM.
+  policy_checkpoint_path: null
+    # Path to the reward model (mRNA_LMForSequenceClassification checkpoint)
+  reward_model_path: ${project_root}/ckpt/RLed_mRNA_LM/UTR_Reward_model
+
+
+dataset:
+  # JSONL file produced by cds_gen.py (Stage 2 output)
+  train_path: ${project_root}/data/UTR_rl_prompts/GFP_gen_cds/utr_prompts.jsonl
+  test_size: 0.1
+  seed: 42
+
+ppo:
+  output_dir: ${project_root}/exp/UTR_RL/training/ppo_output
+  run_name: null
+  # Training scale
+  total_episodes: 20000
+  per_device_train_batch_size: 4
+  gradient_accumulation_steps: 4
+  # PPO hyperparameters
+  learning_rate: 3.0e-6
+  lr_scheduler_type: constant_with_warmup
+  warmup_steps: 100
+  response_length: 256
+  temperature: 1.0
+  kl_coef: 0.05
+  kl_estimator: k1   # k1 or k3
+  cliprange: 0.2
+  cliprange_value: 0.2
+  vf_coef: 0.1
+  gamma: 1.0
+  lam: 0.95
+  whiten_rewards: false
+  missing_eos_penalty: 1.0
+  # Rollout / mini-batch
+  num_ppo_epochs: 4
+  num_mini_batches: 1
+  local_rollout_forward_batch_size: 4
+  # Logging & saving
+  logging_steps: 10
+  save_steps: 500
+  save_total_limit: 3
+  save_only_model: true
+  num_sample_generations: 10
+  score_window_size: 100
+  best_valid_threshold: 0.98
+  # Checkpoint selection can emphasize one UTR task without changing generation grammar.
+  selection_utr5_weight: 0.5
+  selection_utr3_weight: 0.5
+  early_stop_min_steps: 1000
+  early_stop_patience: 500
+  report_to:
+    - wandb
+  # DeepSpeed gather flag (only relevant with DS3 sharding)
+  ds3_gather_for_generation: true
+
+reward:
+  # Path to a custom reward function file (None → use built-in expert rules)
+  reward_fn_path: null
+  # Optional task-level scalar applied to the terminal reward used by PPO.
+  # objective/scores_* remains the raw reward-model+expert score;
+  # objective/optimized_scores_* is the scaled score that drives PPO.
+  utr5_score_scale: 1.0
+  utr3_score_scale: 1.0
+
+utr:
+  # Total UTR length, including the Kozak U-tokens already present in a 5' prompt.
+  utr5_min_length: 30
+  utr5_target_length: 40
+  utr5_max_length: 50
+  utr3_min_length: 60
+  utr3_target_length: 80
+  utr3_max_length: 100
+  enforce_generation_grammar: true
+  balance_tasks_per_batch: true

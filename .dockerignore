@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!requirements-inference.txt
+!mRNA_LM/
+!mRNA_LM/__init__.py
+!mRNA_LM/infer.py
+!mRNA_LM/modeling_transformer/
+!mRNA_LM/modeling_transformer/*.py

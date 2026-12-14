@@ -1,200 +1,76 @@
 # mRNA-RLGen
 
-A research framework for mRNA sequence generation and optimization, combining a custom autoregressive language model with reinforcement learning.
+项目包含预训练 mRNA 语言模型、CDS 和 UTR 强化学习训练与生成代码。主流程输入蛋白序列，依次执行 CDS PPO、CDS 生成、UTR PPO 和 UTR 配对生成。
 
-## Overview
+## 四阶段小规模验证
 
-The project is divided into two main components:
-
-- **mRNA_LM** — A from-scratch Transformer language model (ProGen-style architecture) pre-trained on human mRNA sequences, capable of generating full mRNA structures (5'UTR | CDS | 3'UTR) conditioned on a species tag and protein sequence.
-- **mRNA_RL** — Reinforcement learning pipelines that fine-tune the language model to optimize biologically relevant properties (e.g., translation efficiency, mRNA secondary structure stability, codon adaptation index).
-
----
-
-## Project Structure
-
-```
-mRNA_RLGen/
-├── data/
-│   ├── pretrained_data/          # Pre-training corpus (human mRNA sequences)
-│   └── UTR_RM_data/              # UTR reward model training data (translation-level labels)
-│
-├── mRNA_LM/                      # Language model module
-│   ├── modeling_transformer/
-│   │   ├── configuration_mrna_lm.py   # mRNA_LMConfig
-│   │   └── modeling_mrna_lm.py        # mRNA_LMModel / mRNA_LMForCausalLM / mRNA_LMForSequenceClassification
-│   ├── tokenizer_configs/        # Tokenizer files (HuggingFace FastTokenizer format)
-│   ├── PT_train.py               # Pre-training script
-│   ├── generate.py               # Constrained CDS batch generation
-│   └── tokenizer.py              # Tokenizer construction utilities
-│
-├── mRNA_RL/
-│   ├── CDS_RL/
-│   │   ├── mRNA_CDS_RL_SB3.py        # PPO (Stable-Baselines3) for CDS codon optimization
-│   │   └── mRNA_CDS_RL_SB3_Gen.py    # Generation / evaluation for CDS RL policy
-│   └── UTR_RL/
-│       ├── UTR_RM/
-│       │   └── Reward_train.py        # Reward model training (sequence → translation level)
-│       └── UTR_PPO/
-│           ├── mRNA_UTR_PPO_TRL.py        # Custom PPO trainer (TRL-based) for UTR optimization
-│           ├── mRNA_UTR_PPO_TRL_Gen_Eval.py  # Generation & evaluation
-│           └── mRNA_UTR_PPO_TRL_script.py    # Launch script
-│
-├── utils/
-│   └── utils.py                  # Shared token prefix/unprefix helpers
-│
-└── pyproject.toml
-```
-
----
-
-## Tokenization
-
-The tokenizer uses a prefix scheme to keep sequence regions unambiguous:
-
-| Region | Prefix | Example |
-|--------|--------|---------|
-| Amino acid | `A_` | `A_M`, `A_K` |
-| CDS codon | `C_` | `C_ATG`, `C_AAA` |
-| UTR nucleotide | `U_` | `U_A`, `U_G` |
-
-A full mRNA prompt looks like:
-
-```
-<species> S_HUMAN </species> | <protein> A_M A_S A_K ... </protein> | <generate_CDS>
-```
-
-Helper functions in `utils/utils.py`:
-
-```python
-prefix_amino_acid(seq)    # "MK" → ["A_M", "A_K"]
-prefix_cds(seq)           # "ATGAAA" → ["C_ATG", "C_AAA"]
-prefix_utr(seq)           # "AGCT" → ["U_A", "U_G", "U_C", "U_T"]
-remove_prefix_amino_acid(prefixed)
-remove_prefix_cds(prefixed)
-remove_prefix_utr(prefixed)
-```
-
----
-
-## Installation
-
-Requires Python >= 3.12. Uses [uv](https://github.com/astral-sh/uv) as the package manager.
+在项目根目录创建 Python 3.12 环境并安装四阶段依赖。部署使用 CUDA 12.4 版 PyTorch 2.5.1。若服务器基础 Python 已有该版本的 GPU PyTorch，可用 `python -m venv --system-site-packages .venv` 复用。
 
 ```bash
-# Install dependencies (CUDA 12.8 build of PyTorch)
-uv sync
-
-# Or with pip
-pip install -e .
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-pipeline.txt
 ```
 
-Key dependencies: `torch==2.7.0`, `transformers==4.55.0`, `trl>=0.22.2`, `stable-baselines3>=2.7.1`, `viennarna>=2.7.2`, `biopython>=1.86`, `gymnasium>=1.2.3`, `wandb`.
-
----
-
-## Usage
-
-### 1. Pre-training the Language Model
+自动识别当前源码根目录，默认输出目录带有时间戳。设置 MRNA_RLGEN_ROOT 或 project_root 可覆盖根目录。激活环境后执行以下命令。
 
 ```bash
-python -m mRNA_LM.PT_train \
-    --data_file data/pretrained_data/human_mRNA_dataset_for_pretrain_no_shuffled.txt \
-    --cache_path /tmp/tokenized_cache \
-    --tokenizer_path mRNA_LM/tokenizer_configs \
-    --output_dir ckpt/pretrain \
-    --max_length 8192 \
-    --stride 4096 \
-    --batch_size 2 \
-    --grad_accum_steps 4 \
-    --epochs 10 \
-    --lr 1e-4
+CUDA_VISIBLE_DEVICES=0 WANDB_MODE=disabled OMP_NUM_THREADS=2 \
+  python -m mRNA_RL.run_pipeline \
+  pipeline.smoke_test=true \
+  'shared.protein_sequence=MSKGEELFTGVVPILVELDG*'
 ```
 
-Training is logged to W&B. Checkpoints are saved to `--output_dir` every `--save_steps` steps.
+主流程需要基础模型位于 `ckpt/mRNA_LM/`，奖励模型位于 `ckpt/UTR_Reward_model/`。两处均包含实际模型文件和 tokenizer。奖励模型来自原项目的 `ribo_reward_unclustered_random_e50_seed42/checkpoint-65124`。四阶段依赖见 `requirements-pipeline.txt`。`requirements-inference.txt` 和下方 CPU Docker 镜像仅覆盖特征提取。
 
-### 2. Constrained CDS Generation
+原服务器的验证位于 `exp/smoke_gfp/attempt1/`。CDS PPO 完成 200 步，UTR PPO 完成 8 个 episode、4 次更新，生成 4 组结果。该规模用于验证程序连接和实际参数更新，优化效果需更充分的实验评估。
 
-Generate CDS sequences for a given protein, enforcing amino-acid fidelity at every decoding step via a custom `LogitsProcessor`:
+- `CDS_RL/outputs/cds_generated.csv` 保存 CDS。
+- `CDS_RL/outputs/utr_prompts.jsonl` 将同批 CDS 传入 UTR 训练与生成。
+- `UTR_RL/outputs/utr_gen_results.csv` 保存配对的 UTR5、CDS、UTR3 和 full_mRNA。序列采用 A/C/G/T 字母表。
+- `pipeline.log` 保存四阶段执行日志。
+- `verification.json` 保存命令、版本、权重变化和结果一致性校验。
+
+远程部署验证位于 `exp/remote_smoke/20261210_111812/`，四阶段均成功，18 项回归测试通过。运行环境为 Python 3.12、PyTorch 2.5.1+cu124、Transformers 4.56.1、TRL 0.26.0。验证结果记录两段策略的实际权重变化，并核对全部 4 组 CDS 的翻译、UTR 长度与完整序列拼接。
+
+已部署服务器的运行脚本位于 `exp/deploy/run_smoke.sh`。在项目根目录执行 `bash exp/deploy/run_smoke.sh` 可创建新的时间戳目录，重新运行测试、四阶段流程和结果校验。最新运行目录记录在 `exp/deploy/latest_run.txt`。运行日志保存在各运行目录的 `pipeline.log`，退出码保存在 `exit_code`。完整安装版本记录位于 `exp/deploy/environment.freeze.txt`。
+
+UTR 训练输出目录必须为空，避免覆盖已有训练结果。保留的独立研究配置中有历史路径，通过四阶段入口运行时由当前根目录与共享参数覆盖。
+
+## 蛋白特征提取辅助入口
+
+从仓库根目录运行，使用 Python 3.12。将已有基础模型的 `config.json`、`model.safetensors`、`tokenizer.json`、`tokenizer_config.json` 和 `special_tokens_map.json` 放在同一目录。默认读取 `ckpt/mRNA_LM/`，也可以通过 `--checkpoint` 指定路径。权重独立于源码分发。
 
 ```bash
-python -m mRNA_LM.generate \
-    --checkpoint ckpt/pretrain \
-    --protein "MSKGEELFTGVVPILVELDGDVNGHKFSVSGEGEGDATYGKLTLK...*" \
-    --out generated_seqs.csv \
-    --total 100 \
-    --batch-size 8 \
-    --temperature 1.0 \
-    --top-k 3
+python3.12 -m venv .venv-infer
+source .venv-infer/bin/activate
+python -m pip install -r requirements-inference.txt
+python -m mRNA_LM.infer --protein MSKGEELFTG > embedding.json
 ```
 
-Each line of the output CSV is a decoded CDS nucleotide string.
+标准输出是一个 JSON 对象。`length` 为残基数，`embedding` 为浮点向量，维度取决于模型的 `embed_dim`。上例用仓库本机权重得到长度 10、维度 1024。输入支持标准氨基酸和 X，末尾的停止标记可省略。默认使用 CPU，CUDA 环境可传 `--device cuda`。
 
-### 3. UTR Reward Model Training
+## 特征提取 Docker 镜像
 
-Train a sequence-classification model that predicts mRNA translation efficiency from the UTR:
+镜像包含 CPU 版推理依赖和模型实现。权重在运行时以只读目录挂载。以下命令从仓库根目录执行。
 
 ```bash
-python mRNA_RL/UTR_RL/UTR_RM/Reward_train.py \
-    --data_path data/UTR_RM_data/utr_translation_level_data_dedup.jsonl \
-    --model_name_or_path ckpt/pretrain \
-    --output_dir ckpt/reward_model
+docker build -t mrna-rlgen .
+docker run --rm -v "$PWD/ckpt/mRNA_LM:/model:ro" mrna-rlgen \
+  --checkpoint /model --protein MSKGEELFTG > embedding.json
 ```
 
-Evaluation metrics: Pearson r, Spearman ρ, R², MAE.
+## 源码导航
 
-### 4. UTR Optimization via PPO (TRL)
+| 位置 | 内容 |
+| --- | --- |
+| `mRNA_LM/infer.py` | 蛋白特征推理命令 |
+| `mRNA_LM/modeling_transformer/` | 模型配置与 Transformer 实现 |
+| `mRNA_LM/PT_train.py`、`mRNA_LM/conf/train/` | 语言模型预训练及配置 |
+| `mRNA_LM/generate_cds.py`、`mRNA_LM/generate_utr.py` | 原有语言模型生成脚本 |
+| `mRNA_RL/CDS_RL/` | CDS 强化学习源码 |
+| `mRNA_RL/UTR_RL/` | UTR 奖励模型与 PPO 训练源码 |
+| `mRNA_RL/conf/` | 原研究流程的配置 |
+| `tests/` | 研究代码的回归测试 |
 
-Fine-tune the LM to generate high-translation-efficiency UTRs using PPO:
-
-```bash
-python mRNA_RL/UTR_RL/UTR_PPO/mRNA_UTR_PPO_TRL_script.py
-```
-
-Or directly:
-
-```bash
-python mRNA_RL/UTR_RL/UTR_PPO/mRNA_UTR_PPO_TRL.py \
-    --model_name_or_path ckpt/pretrain \
-    --reward_model_path ckpt/reward_model/checkpoint-383000 \
-    --dataset_name data/utr_prompts.jsonl \
-    --output_dir ckpt/utr_ppo \
-    --total_episodes 100000 \
-    --kl_coef 0.02 \
-    --temperature 1.1
-```
-
-Rewards are computed by the pre-trained reward model; a KL penalty against the reference model prevents reward hacking.
-
-### 5. CDS Codon Optimization via PPO (Stable-Baselines3)
-
-Optimize codon usage in a CDS sequence to maximize a composite reward (MFE + CAI):
-
-```bash
-python mRNA_RL/CDS_RL/mRNA_CDS_RL_SB3.py
-```
-
-The environment models codon selection as a sequential decision problem; the actor uses the pre-trained LM logits masked to valid codons for the current amino acid.
-
----
-
-## Model Architecture
-
-`mRNA_LMForCausalLM` is a decoder-only Transformer with:
-
-- Rotary positional embeddings (RoPE)
-- Pre-norm layer normalization
-- Configurable depth / width (`n_layer`, `embed_dim`, `n_head`)
-- Separate embedding and LM-head vocabulary sizes (`vocab_size_emb`, `vocab_size_lm_head`)
-- Fully compatible with HuggingFace `generate()` and `Trainer`
-
-Default config (50M parameter scale): `embed_dim=1024`, `n_layer=6`, `n_head=16`, `n_positions=4096`.
-
----
-
-## Reward Signals
-
-| Pipeline | Reward |
-|----------|--------|
-| UTR PPO | Predicted translation efficiency (reward model) |
-| CDS PPO (SB3) | Weighted MFE + CAI (ViennaRNA + codon table) |
+训练使用原项目的 `pyproject.toml` 与 `uv.lock`。训练数据、权重、实验产物和稿件保存在本地。部分研究配置包含原实验机路径，迁移训练环境时需调整。Docker 的构建上下文由 `.dockerignore` 限定。

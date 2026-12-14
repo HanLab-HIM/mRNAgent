@@ -1,0 +1,10 @@
+# CDS generation configuration
+checkpoint: /root/autodl-tmp/mRNA_RLGen/ckpt/mRNA_LM
+protein: ""   # required: amino-acid sequence including stop codon '*'
+out: generated_cds.csv
+total: 100
+batch_size: 8
+max_length: 1000
+temperature: 1.0
+top_k: 3
+device: cuda

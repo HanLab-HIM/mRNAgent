@@ -1,0 +1,22 @@
+# @package _global_
+# Override MRNA_RLGEN_ROOT when the repository is installed elsewhere.
+project_root: ${oc.env:MRNA_RLGEN_ROOT,/root/autodl-tmp/mRNA_RLGen}
+# Configuration for mRNA_utr_eval.py
+# Run: python mRNA_utr_eval.py
+#  or: python mRNA_utr_eval.py eval.input_csv=results_raw.csv output.out_path=results_full.csv
+
+model:
+  # Base pretrained LM used as CDS naturalness scorer (matches cds_gen.py)
+  model_path: ${project_root}/ckpt/mRNA_LM
+  base_lm_path: ${project_root}/ckpt/mRNA_LM
+
+eval:
+  # Raw CSV produced by mRNA_utr_gen.py
+  input_csv: ${project_root}/exp/UTR_RL/generation/UTR_PPO_RL_gen.csv
+  device: cuda
+  # Optional: column name in input_csv holding the extend_3prime prompt text for naturalness scoring.
+  # Set to null if the column is not present.
+  nat_prompt_col: null
+
+output:
+  out_path: ${project_root}/exp/UTR_RL/evaluation/UTR_PPO_RL_gen_eval.csv

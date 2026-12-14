@@ -150,6 +150,43 @@ class mRNA_LMAttention(nn.Module):
 
         return attn_output, attn_weights
 
+    def _flash_attn(
+        self,
+        query,
+        key,
+        value,
+        attention_mask=None,
+    ):
+        """Flash Attention via torch SDPA (requires PyTorch >= 2.0)."""
+        # Ensure all three tensors share the same dtype (value dtype = model dtype)
+        dtype = value.dtype
+        query = query.to(dtype)
+        key = key.to(dtype)
+
+        dropout_p = self.attn_dropout.p if self.training else 0.0
+
+        if attention_mask is None:
+            attn_output = F.scaled_dot_product_attention(
+                query, key, value,
+                dropout_p=dropout_p,
+                is_causal=True,
+            )
+        else:
+            q_len, k_len = query.size(-2), key.size(-2)
+            causal_mask = self.bias[:, :, k_len - q_len : k_len, :k_len]
+            additive_causal = torch.zeros(
+                1, 1, q_len, k_len, dtype=dtype, device=query.device
+            ).masked_fill(~causal_mask, float("-inf"))
+            combined_mask = additive_causal + attention_mask.to(dtype)
+            attn_output = F.scaled_dot_product_attention(
+                query, key, value,
+                attn_mask=combined_mask,
+                dropout_p=dropout_p,
+                is_causal=False,
+            )
+
+        return attn_output, None
+
     def forward(
         self,
         hidden_states,
@@ -210,10 +247,15 @@ class mRNA_LMAttention(nn.Module):
         else:
             present = None
 
-        # compute self-attention: softmax((Q @ K.T) / sqrt(dim_head)) @ V
-        attn_output, attn_weights = self._attn(
-            query, key, value, attention_mask, head_mask
-        )
+        # compute self-attention: use Flash Attention when not needing weights
+        if output_attentions:
+            attn_output, attn_weights = self._attn(
+                query, key, value, attention_mask, head_mask
+            )
+        else:
+            attn_output, attn_weights = self._flash_attn(
+                query, key, value, attention_mask
+            )
 
         attn_output = self._merge_heads(                               # (B, T, E)  
             attn_output, self.num_attention_heads, self.head_dim
@@ -300,9 +342,17 @@ class mRNA_LMPreTrainedModel(PreTrainedModel):
     config_class = mRNA_LMConfig
     base_model_prefix = "transformer"
     is_parallelizable = False
+    # The forward pass already uses torch.utils.checkpoint internally
+    # (see mRNA_LMModel.forward); we just need to tell HF it is supported.
+    supports_gradient_checkpointing = True
 
     def __init__(self, *inputs, **kwargs):
         super().__init__(*inputs, **kwargs)
+
+    def _set_gradient_checkpointing(self, module, value=False):
+        """HF calls this via gradient_checkpointing_enable/disable."""
+        if isinstance(module, mRNA_LMModel):
+            module.config.gradient_checkpointing = value
 
     def _init_weights(self, module):
         """Initialize the weights."""

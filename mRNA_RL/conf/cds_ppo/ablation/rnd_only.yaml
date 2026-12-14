@@ -1,0 +1,50 @@
+# @package _global_
+# =============================================================================
+# Ablation: rnd_only — 去掉 PopArt 归一化（RND ✅  PopArt ❌）
+# =============================================================================
+# 验证目的：量化 PopArt 对多目标奖励（CAI / MFE / naturalness）
+#           联合优化稳定性的单独贡献。
+# 禁用后奖励退化为带权直接求和（raw weighted sum），量纲不对齐。
+# RND 好奇心模块保持开启，其余超参与 full 组完全一致。
+#
+# 核心改动：
+#   use_popart  false  → 跳过 PopArt 归一化，直接使用原始奖励幅值
+#
+# 运行：
+#   python mRNA_CDS_RL_SB3.py ablation=rnd_only
+# =============================================================================
+
+# ── 模块开关 ──────────────────────────────────────────────────────────────────
+use_rnd:    true    # ✅ RND 内在奖励保持
+use_popart: false   # ❌ PopArt 归一化禁用
+
+# ── 奖励函数 ──────────────────────────────────────────────────────────────────
+reward:
+  cai_weight:          1
+  mfe_weight:          2
+  naturalness_weight:  1
+  curiosity_weight:    0.05
+  normalizer_beta:     0.99    # 保留字段（禁用时不生效）
+  normalizer_warmup:   10     # 保留字段（禁用时不生效）
+  min_codons:          10
+
+# ── RND 网络 ──────────────────────────────────────────────────────────────────
+rnd:
+  hidden_dim: 2048
+  lr:         1.0e-4
+
+# ── PPO 超参 ──────────────────────────────────────────────────────────────────
+ppo:
+  learning_rate:    3.0e-5
+  n_steps:          50
+  batch_size:       2
+  n_epochs:         4
+  gamma:            0.99
+  gae_lambda:       0.95
+  clip_range:       0.2
+  ent_coef:         0.02
+  target_kl:        0.2
+  total_timesteps:  2_000_000
+  anneal_lr:        false
+  device:           cuda
+  verbose:          2

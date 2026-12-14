@@ -1,0 +1,38 @@
+# @package _global_
+# Override MRNA_RLGEN_ROOT when the repository is installed elsewhere.
+project_root: ${oc.env:MRNA_RLGEN_ROOT,/root/autodl-tmp/mRNA_RLGen}
+# Configuration for mRNA_utr_gen.py
+# Run: python mRNA_utr_gen.py
+#  or: python mRNA_utr_gen.py gen.pairs_per_cds=4 gen.batch_size=8
+
+model:
+  # Path to the RL-trained UTR policy (mRNA_LMForCausalLM checkpoint)
+  model_path: ${project_root}/ckpt/RLed_mRNA_LM/UTR_RL/GFP_ppo_output
+  # Path to the reward model (mRNA_LMForSequenceClassification checkpoint)
+  reward_model_path: ${project_root}/ckpt/RLed_mRNA_LM/UTR_Reward_model
+  # Base pretrained LM used as CDS naturalness scorer (matches cds_gen.py)
+  base_lm_path: ${project_root}/ckpt/mRNA_LM
+
+dataset:
+  # JSONL prompt file (output of cds_gen.py),每条 CDS 对应 3prime + 5prime 两条 prompt
+  prompt_path: ${project_root}/data/UTR_rl_prompts/GFP_gen_cds/utr_prompts.jsonl
+
+gen:
+  pairs_per_cds: 1         # 每条 CDS 要生成多少对 (UTR5, UTR3)
+  max_cds: null            # 只跑前 N 条 CDS,null 表示跑完所有
+  batch_size: 8            # 单次 generate 里 num_return_sequences 上限(用于切块)
+  max_new_tokens: 256
+  temperature: 1.2
+  top_k: 10
+  top_p: 1.0
+  device: cuda
+
+# Must match the task-aware action space used during PPO training.
+utr:
+  utr5_min_length: 30
+  utr5_max_length: 50
+  utr3_min_length: 60
+  utr3_max_length: 100
+
+output:
+  out_path: ${project_root}/exp/UTR_RL/generation/UTR_PPO_RL_gen.csv

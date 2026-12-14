@@ -1,0 +1,239 @@
+# mRNA RL Pipeline — top-level configuration
+# Override MRNA_RLGEN_ROOT when the repository is installed elsewhere.
+project_root: ${oc.env:MRNA_RLGEN_ROOT,null}
+#
+# Full pipeline (all 4 stages):
+#   python run_pipeline.py
+#
+# Smoke-test (tiny scale, verify it runs end-to-end in ~2 min):
+#   python run_pipeline.py pipeline.smoke_test=true
+#
+# Skip a stage:
+#   python run_pipeline.py pipeline.stages.cds_rl=false
+#
+# Override a shared param (propagates automatically):
+#   python run_pipeline.py shared.protein_sequence="MASK..."
+#   python run_pipeline.py shared.ckpt_root=/new/ckpt/path
+#
+# Override a stage-specific param:
+#   python run_pipeline.py cds_rl.ppo.total_timesteps=200000
+#   python run_pipeline.py utr_ppo.ppo.total_episodes=5000
+
+pipeline:
+  stages:
+    cds_rl:  true   # Stage 1 — CDS codon-optimisation RL (MultiHead PPO)
+    cds_gen: true   # Stage 2 — Generate CDS sequences → UTR prompt JSONL
+    utr_ppo: true   # Stage 3 — UTR design RL (TRL PPO)
+    utr_gen: true   # Stage 4 — Generate & score UTR sequences (eval)
+
+  fail_fast: true
+  smoke_test: false
+
+# =============================================================================
+# SHARED — parameters reused across multiple stages
+# Change here once, all stages pick it up automatically.
+# =============================================================================
+shared:
+  # ── Must-fill inputs ──────────────────────────────────────────────────────
+  # Protein to design mRNA for (include stop codon '*')
+  protein_sequence: "MSTMSTPAAEQRKLVEQLMGRDFSFRHNRYSHQKRDLGLHDPKICKSYLVGECPYDLFQGTKQSLGKCPQMHLTKHKIQYEREVKQGKTFPEFEREYLAILSRFVNECNGQISVALQNLKHTAEERMKIQQVTEELDVLDVRIGLMGQEIDSLIRADEVSMGMLQSVKLQELISKRKEVAKRVRNITENVGQSAQQKLQVCEVCGAYLSRLDTDRRLADHFLGKIHLGYVKMREDYDRLMKNNRTTNASKTATTLPGRRFV*"
+  protein_species: S_HUMAN
+
+  # Pretrained mRNA-LM base checkpoint (policy init for stages 1 & 3)
+  lm_ckpt: ${project_root}/ckpt/mRNA_LM
+  # Reward model checkpoint (used by stages 3 & 4)
+  reward_ckpt: ${project_root}/ckpt/UTR_Reward_model
+
+  # ── Output roots (all stage outputs land under these) ────────────────────
+  output_root: ${project_root}/exp/pipeline/${now:%Y%m%d_%H%M%S}
+
+  # ── Derived paths (auto-wired between stages) ─────────────────────────────
+  # Stage 1 → Stage 2: latest .pt checkpoint is found automatically at runtime
+  # Stage 2 → Stages 3 & 4
+  utr_prompt_jsonl:    ${shared.output_root}/CDS_RL/outputs/utr_prompts.jsonl
+  # Stage 3 → Stage 4
+  utr_ppo_output_dir:  ${shared.output_root}/UTR_RL/ppo_ckpt_output
+
+  # ── Compute ───────────────────────────────────────────────────────────────
+  device: cuda
+
+# =============================================================================
+# Stage 1 — CDS RL  (CDS_RL/scripts/mRNA_CDS_RL_MultiHead_fast.py)
+# =============================================================================
+cds_rl:
+  model:
+    checkpoint_path:        ${shared.lm_ckpt}
+    freeze_backbone:        false
+    dtype:                  float32       # float32 / bfloat16 / float16
+    mixed_precision:        false
+    gradient_checkpointing: true
+
+  protein:
+    sequence: ${shared.protein_sequence}
+    species:  ${shared.protein_species}
+
+  use_rnd:    true
+  use_popart: true
+
+  fast_train_profile:      full
+  fast_long_protein_mode:  false
+  fast_long_min_aa:        1000
+  fast_long_profile:       balanced
+  fast_long_mfe_interval:  null
+  fast_long_nat_interval:  null
+  fast_long_mfe_window_nt: null
+
+  env:
+    train_n_envs: 6
+    eval_n_envs:  6
+
+  reward:
+    cai_weight:         1
+    mfe_weight:         1
+    naturalness_weight: 1
+    curiosity_weight:   0.05
+    normalizer_beta:    0.9
+    normalizer_warmup:  10
+    min_codons:         10
+    mfe_interval:       null
+    nat_interval:       null
+    mfe_window_nt:      null
+    mfe_backend:        vienna
+    linearfold_binary:  null
+    linearfold_beam_size: 100
+    compile_score_model: false
+
+  rnd:
+    hidden_dim: 2048
+    lr: 1.0e-4
+
+  ppo:
+    learning_rate: 3.0e-5
+    n_steps:       32
+    n_epochs:      4
+    gamma:         0.99
+    gae_lambda:    0.95
+    clip_range:    0.2
+    ent_coef:      0.05
+    target_kl:     0.2
+    total_timesteps: 2_000_000
+    anneal_lr:     false
+    device:        ${shared.device}
+
+  callbacks:
+    checkpoint:
+      save_freq:   1000
+      max_to_keep: 10
+    eval:
+      eval_freq:        1000
+      n_eval_episodes:  8
+    wandb:
+      project:  mRNA_RL
+      run_name: ppo_cds_run
+
+  paths:
+    save_base_dir:  ${shared.output_root}/CDS_RL
+    episode_table:      ${shared.output_root}/CDS_RL/train_ep_table.csv
+    eval_episode_table: ${shared.output_root}/CDS_RL/eval_ep_table.csv
+
+  training:
+    force_restart: false
+
+  log_freq: 10
+  seed:     42
+
+# =============================================================================
+# Stage 2 — CDS Generation  (CDS_RL/cds_gen.py)
+# =============================================================================
+cds_gen:
+  model:
+    # rl_checkpoint_path is auto-wired from Stage 1 at runtime;
+    # set manually here only when running Stage 2 standalone.
+    rl_checkpoint_path: ???
+    checkpoint_path:    ${shared.lm_ckpt}
+    device:             ${shared.device}
+    dtype:              float32
+
+  protein:
+    sequence: ${shared.protein_sequence}
+    species:  ${shared.protein_species}
+
+  gen:
+    total_generate: 2000
+    batch_size:     8
+    do_sample:      true
+    temperature:    1.0
+    top_k:          10
+    top_p:          1.0
+
+  paths:
+    output_csv:       ${shared.output_root}/CDS_RL/outputs/cds_generated.csv
+    utr_prompt_jsonl: ${shared.utr_prompt_jsonl}
+
+# =============================================================================
+# Stage 3 — UTR PPO  (UTR_RL/UTR_PPO/mRNA_utr_ppo_trl.py)
+# =============================================================================
+utr_ppo:
+  model:
+    model_name_or_path: ${shared.lm_ckpt}
+    reward_model_path:  ${shared.reward_ckpt}
+
+  dataset:
+    train_path: ${shared.utr_prompt_jsonl}
+    test_size: 0.1
+    seed: 42
+
+  ppo:
+    output_dir: ${shared.utr_ppo_output_dir}
+    total_episodes: 20000
+    per_device_train_batch_size: 4
+    gradient_accumulation_steps: 1
+    learning_rate: 3.0e-6
+    response_length: 256
+    temperature: 1.0
+    kl_coef: 0.05
+    kl_estimator: k1
+    cliprange: 0.2
+    cliprange_value: 0.2
+    vf_coef: 0.1
+    gamma: 1.0
+    lam: 0.95
+    whiten_rewards: false
+    missing_eos_penalty: 1.0
+    num_ppo_epochs: 4
+    num_mini_batches: 1
+    local_rollout_forward_batch_size: 4
+    logging_steps: 10
+    save_steps: 500
+    num_sample_generations: 10
+    report_to:
+      - none
+    ds3_gather_for_generation: true
+
+  reward:
+    reward_fn_path: null   # null → built-in expert rules
+    utr5_target_len: 40
+    utr3_target_len: 80
+
+# =============================================================================
+# Stage 4 — UTR Generation / Eval  (UTR_RL/UTR_PPO/mRNA_utr_gen.py)
+# =============================================================================
+utr_gen:
+  model:
+    model_path:        ${shared.utr_ppo_output_dir}
+    reward_model_path: ${shared.reward_ckpt}
+
+  dataset:
+    prompt_path: ${shared.utr_prompt_jsonl}
+
+  gen:
+    total_generate: 100
+    batch_size: 8
+    max_new_tokens: 256
+    temperature: 1.2
+    top_k: 10
+    top_p: 1.0
+    device: ${shared.device}
+
+  output:
+    out_path: ${shared.output_root}/UTR_RL/outputs/utr_gen_results.csv

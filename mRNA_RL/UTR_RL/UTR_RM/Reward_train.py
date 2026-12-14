@@ -118,9 +118,9 @@ if __name__ == "__main__":
 
     # Data & model paths
     parser.add_argument("--data_file", type=str,
-                        default="/root/autodl-tmp/full_mRNA_pretrain/data/Ribo_data_/utr_translation_level_data_dedup.jsonl")
+                        default="/root/autodl-tmp/mRNA_RLGen/data/UTR_RM_data/utr_translation_level_data_dedup.jsonl")
     parser.add_argument("--pretrained_model_path", type=str,
-                        default="/root/autodl-tmp/full_mRNA_pretrain/src/from_scratch_mRNA_3st_50M_progen_arc")
+                        default="/root/autodl-tmp/mRNA_RLGen/ckpt/mRNA_LM")
     parser.add_argument("--output_dir", type=str, default="./reward_model/dedup")
     parser.add_argument("--val_ratio", type=float, default=0.1)
     parser.add_argument("--continue_train", action="store_true")

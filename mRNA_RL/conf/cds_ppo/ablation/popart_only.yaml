@@ -1,0 +1,49 @@
+# @package _global_
+# =============================================================================
+# Ablation: popart_only — 去掉 RND 好奇心模块（RND ❌  PopArt ✅）
+# =============================================================================
+# 验证目的：量化 RND 内在奖励对 CDS 序列多样性与探索效率的单独贡献。
+# PopArt 归一化保持开启，其余超参与 full 组完全一致。
+#
+# 核心改动：
+#   use_rnd             false  → RND 网络不初始化、不更新
+#   reward.curiosity_weight  0.0   → 好奇心项清零，防止残留梯度
+#
+# 运行：
+#   python mRNA_CDS_RL_SB3.py ablation=popart_only
+# =============================================================================
+
+# ── 模块开关 ──────────────────────────────────────────────────────────────────
+use_rnd:    false   # ❌ RND 内在奖励禁用
+use_popart: true    # ✅ PopArt 自适应归一化保持
+
+# ── 奖励函数 ──────────────────────────────────────────────────────────────────
+reward:
+  cai_weight:          1
+  mfe_weight:          2
+  naturalness_weight:  1
+  curiosity_weight:    0.0    # ← 清零（RND 禁用时无内在奖励）
+  normalizer_beta:     0.99
+  normalizer_warmup:   10
+  min_codons:          10
+
+# ── RND 网络（禁用时不生效，保留字段供配置完整性） ────────────────────────────
+rnd:
+  hidden_dim: 2048
+  lr:         1.0e-4
+
+# ── PPO 超参 ──────────────────────────────────────────────────────────────────
+ppo:
+  learning_rate:    3.0e-6
+  n_steps:          50
+  batch_size:       2
+  n_epochs:         4
+  gamma:            0.99
+  gae_lambda:       0.95
+  clip_range:       0.2
+  ent_coef:         0.02
+  target_kl:        0.2
+  total_timesteps:  2_000_000
+  anneal_lr:        false
+  device:           cuda
+  verbose:          2

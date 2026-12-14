@@ -1,0 +1,52 @@
+# @package _global_
+# =============================================================================
+# Ablation: baseline — 纯 PPO 基线（RND ❌  PopArt ❌）
+# =============================================================================
+# 验证目的：去掉本文所有新增模块后的最简 PPO 基线，
+#           验证 RND + PopArt 两者的联合增益。
+# 奖励 = 原始量纲的 (CAI + MFE + naturalness) 带权直接求和，
+# 无内在探索奖励，无自适应归一化。
+#
+# 核心改动：
+#   use_rnd             false  → RND 禁用
+#   use_popart          false  → PopArt 禁用
+#   reward.curiosity_weight  0.0   → 好奇心项清零
+#
+# 运行：
+#   python mRNA_CDS_RL_SB3.py ablation=baseline
+# =============================================================================
+
+# ── 模块开关 ──────────────────────────────────────────────────────────────────
+use_rnd:    false   # ❌ RND 内在奖励禁用
+use_popart: false   # ❌ PopArt 归一化禁用
+
+# ── 奖励函数 ──────────────────────────────────────────────────────────────────
+reward:
+  cai_weight:          1
+  mfe_weight:          2
+  naturalness_weight:  1
+  curiosity_weight:    0.0    # ← 清零（RND 禁用）
+  normalizer_beta:     0.99    # 保留字段（禁用时不生效）
+  normalizer_warmup:   10     # 保留字段（禁用时不生效）
+  min_codons:          10
+
+# ── RND 网络（禁用时不生效，保留字段供配置完整性） ────────────────────────────
+rnd:
+  hidden_dim: 2048
+  lr:         1.0e-4
+
+# ── PPO 超参 ──────────────────────────────────────────────────────────────────
+ppo:
+  learning_rate:    3.0e-5
+  n_steps:          50
+  batch_size:       2
+  n_epochs:         4
+  gamma:            0.99
+  gae_lambda:       0.95
+  clip_range:       0.2
+  ent_coef:         0.02
+  target_kl:        0.2
+  total_timesteps:  2_000_000
+  anneal_lr:        false
+  device:           cuda
+  verbose:          2
